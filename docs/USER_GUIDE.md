@@ -8,6 +8,12 @@ with a history of pass/fail results over time.
 This guide covers every page in the app and the workflows they support. For
 installation, see [SETUP.md](SETUP.md).
 
+## Signing in
+
+On a shared server, the app asks for a password; get it from whoever runs the
+server. You stay signed in until you close the browser tab or click **Sign
+out**. When the app runs only on your own machine, there is usually no password.
+
 ## Navigation overview
 
 | Page | Purpose |

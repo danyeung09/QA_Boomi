@@ -1,14 +1,16 @@
 """Converts the project's Markdown docs to .docx.
 
 Handles the Markdown subset actually used in SETUP.md / USER_GUIDE.md:
-headings, paragraphs (with **bold** / `code` inline spans), bullet and
+headings, paragraphs (with **bold** / *italic* / `code` spans), bullet and
 numbered lists, fenced code blocks, and GitHub-style pipe tables.
 Not a general-purpose Markdown parser - deliberately scoped to what these
 two files use.
+
+Requires: pip install python-docx
 """
 
 import re
-import sys
+import textwrap
 from pathlib import Path
 
 from docx import Document
@@ -20,24 +22,56 @@ CODE_FONT = "Consolas"
 BODY_FONT = "Calibri"
 
 
-def add_inline_runs(paragraph, text):
-    """Adds text to a paragraph, honoring **bold** and `code` spans."""
+# A line that starts a new block, so it can't continue the paragraph above it.
+BLOCK_START_RE = re.compile(r"^(```|#{1,4}\s|\||[-*]\s|\d+\.\s|-{3,}$)")
+
+
+def collect_wrapped_lines(lines, i):
+    """Joins the hard-wrapped lines of the paragraph or list item starting at i.
+
+    Returns the joined text and the index of the line after it."""
+    parts = [lines[i].strip()]
+    i += 1
+    while i < len(lines) and lines[i].strip() and not BLOCK_START_RE.match(lines[i].strip()):
+        parts.append(lines[i].strip())
+        i += 1
+    return " ".join(parts), i
+
+
+def new_numbered_list(doc):
+    """Creates a numbered list that starts at 1, and returns its numbering ID."""
+    numbering = doc.part.numbering_part.element
+    style_num_id = doc.styles["List Number"].element.pPr.numPr.numId.val
+    num = numbering.add_num(numbering.num_having_numId(style_num_id).abstractNumId.val)
+    num.add_lvlOverride(ilvl=0).add_startOverride(1)
+    return num.numId
+
+
+def add_inline_runs(paragraph, text, bold=None):
+    """Adds text to a paragraph, honoring **bold**, *italic* and `code` spans.
+
+    Links are reduced to their text, since relative .md links don't work in Word."""
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
     pos = 0
-    pattern = re.compile(r"(\*\*(.+?)\*\*|`(.+?)`)")
+    pattern = re.compile(r"(\*\*(.+?)\*\*|`(.+?)`|\*([^*\s][^*]*)\*)")
     for match in pattern.finditer(text):
         if match.start() > pos:
-            paragraph.add_run(text[pos : match.start()])
+            paragraph.add_run(text[pos : match.start()]).bold = bold
         if match.group(2) is not None:
-            run = paragraph.add_run(match.group(2))
-            run.bold = True
+            add_inline_runs(paragraph, match.group(2), bold=True)
+        elif match.group(4) is not None:
+            run = paragraph.add_run(match.group(4))
+            run.bold = bold
+            run.italic = True
         else:
             run = paragraph.add_run(match.group(3))
+            run.bold = bold
             run.font.name = CODE_FONT
             run.font.size = Pt(10)
             run.font.color.rgb = RGBColor(0xAF, 0x1F, 0x5C)
         pos = match.end()
     if pos < len(text):
-        paragraph.add_run(text[pos:])
+        paragraph.add_run(text[pos:]).bold = bold
 
 
 def set_cell_shading(cell, hex_color):
@@ -79,7 +113,7 @@ def convert(md_path: Path, docx_path: Path, title: str):
     normal.font.name = BODY_FONT
     normal.font.size = Pt(10.5)
 
-    for level, size, color in [(1, 22, "1F3864"), (2, 16, "1F3864"), (3, 13, "2E5395")]:
+    for level, size, color in [(1, 22, "1F3864"), (2, 16, "1F3864"), (3, 13, "2E5395"), (4, 11, "2E5395")]:
         style = doc.styles[f"Heading {level}"]
         style.font.name = BODY_FONT
         style.font.size = Pt(size)
@@ -98,6 +132,7 @@ def convert(md_path: Path, docx_path: Path, title: str):
     i = 0
     n = len(lines)
     first_h1_skipped = False
+    list_num_id = None
 
     while i < n:
         line = lines[i]
@@ -118,7 +153,7 @@ def convert(md_path: Path, docx_path: Path, title: str):
             p = doc.add_paragraph()
             p.paragraph_format.space_before = Pt(4)
             p.paragraph_format.space_after = Pt(8)
-            run = p.add_run("\n".join(code_lines))
+            run = p.add_run(textwrap.dedent("\n".join(code_lines)))
             run.font.name = CODE_FONT
             run.font.size = Pt(9.5)
             p_pr = p._p.get_or_add_pPr()
@@ -127,7 +162,7 @@ def convert(md_path: Path, docx_path: Path, title: str):
             continue
 
         # Heading
-        heading_match = re.match(r"^(#{1,3})\s+(.*)", stripped)
+        heading_match = re.match(r"^(#{1,4})\s+(.*)", stripped)
         if heading_match:
             level = len(heading_match.group(1))
             text = heading_match.group(2).strip()
@@ -154,15 +189,20 @@ def convert(md_path: Path, docx_path: Path, title: str):
         # Bullet list
         if re.match(r"^[-*]\s+", stripped):
             p = doc.add_paragraph(style="List Bullet")
-            add_inline_runs(p, re.sub(r"^[-*]\s+", "", stripped))
-            i += 1
+            text, i = collect_wrapped_lines(lines, i)
+            add_inline_runs(p, re.sub(r"^[-*]\s+", "", text))
             continue
 
         # Numbered list
         if re.match(r"^\d+\.\s+", stripped):
             p = doc.add_paragraph(style="List Number")
-            add_inline_runs(p, re.sub(r"^\d+\.\s+", "", stripped))
-            i += 1
+            if list_num_id is None or stripped.startswith("1."):
+                list_num_id = new_numbered_list(doc)
+            num_pr = p._p.get_or_add_pPr().get_or_add_numPr()
+            num_pr.get_or_add_ilvl().val = 0
+            num_pr.get_or_add_numId().val = list_num_id
+            text, i = collect_wrapped_lines(lines, i)
+            add_inline_runs(p, re.sub(r"^\d+\.\s+", "", text))
             continue
 
         # Horizontal rule
@@ -172,8 +212,8 @@ def convert(md_path: Path, docx_path: Path, title: str):
 
         # Regular paragraph
         p = doc.add_paragraph()
-        add_inline_runs(p, stripped)
-        i += 1
+        text, i = collect_wrapped_lines(lines, i)
+        add_inline_runs(p, text)
 
     doc.save(docx_path)
     print(f"Wrote {docx_path}")
