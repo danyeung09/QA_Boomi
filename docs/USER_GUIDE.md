@@ -54,8 +54,13 @@ Environment.
 
 **Adding one**: fill in the form and click **Add Environment**. The token
 field is write-only — once saved, it's encrypted and the API never returns
-it, so the field will appear blank if you edit the environment later (this
-is intentional, not a bug).
+it, and the Environments table never shows it (this is intentional, not a
+bug).
+
+**Editing**: the page has no edit form. To change an environment, delete it
+and add it again, or use `PUT /environments/{id}` from the API docs at
+`/docs` on the backend. Leave the token out to keep the saved one; changing
+the base URL requires entering the token again.
 
 **Test Connection**: sends a lightweight query to Boomi's AtomSphere API
 using the stored credentials. A success confirms the account ID, username,
@@ -63,7 +68,7 @@ and token are all valid and the account is reachable. If it fails, the
 message distinguishes a few common cases (missing fields, bad
 credentials/401, wrong account ID/404, network error).
 
-**Deleting** an environment also detaches (does not delete) any test suites
+**Deleting** an environment (after a confirmation prompt) also detaches (does not delete) any test suites
 that referenced it — their `environment_id` becomes unset. Its synced
 execution records **are** deleted.
 
@@ -123,7 +128,13 @@ that has no assertions at all, is reported as `error` without sending the
 request — check the run's error message. A suite with no test cases also
 reports `error`, since nothing was verified.
 
-### Deleting a test case
+### Editing and deleting
+
+The page can add and delete test cases, but not edit them: to change a case,
+delete it and add a new one, or use `PUT /test-suites/{id}/test-cases/{case_id}`
+from the API docs at `/docs`. Suites can likewise only be renamed or deleted
+through the API (`PUT` / `DELETE /test-suites/{id}`). Deleting a suite also deletes
+its test cases, run history, and schedules.
 
 A deleted case no longer runs, but its name and results stay in past runs. Its
 saved headers and body are erased, since they may contain credentials.
@@ -152,8 +163,8 @@ Click **View full run →** for the full detail page, or find it later under
 
 ## Test Runs
 
-A running history of every suite execution, manual or scheduled. Filter by
-status (pass/fail/error) using the dropdown. Click a row to open the run
+A running history of suite executions, manual or scheduled; the page shows
+the 100 most recent. Filter by status (pass/fail/error) using the dropdown. Click a row to open the run
 detail page, which lists every case's status, response code, response time,
 and error message, and offers an **Export CSV** button for sharing results
 outside the app.
@@ -166,8 +177,10 @@ This is the "monitoring" half of the app — independent of test suites. It
 shows Boomi `ExecutionRecord`s (i.e., what Boomi itself ran), synced from a
 real AtomSphere account.
 
-1. Select an Environment (must have valid credentials — see Environments
-   above).
+1. Select an Environment from the dropdown (it must have valid credentials
+   — see Environments above). The dropdown also filters the table; **All
+   environments** shows every synced record, but you must pick one
+   environment to sync.
 2. Click **Sync Now**. This calls Boomi's `ExecutionRecord` query API for
    roughly the last 24 hours and upserts results locally.
 3. The table shows process name, atom name, status, start time, and any
@@ -198,10 +211,12 @@ Schedules fire in the **backend server's** time zone. Times shown in the app
 are converted to your browser's time zone, so the two can differ if the server
 is elsewhere.
 
-Create one from **Schedules**: pick a suite, enter the expression, submit.
+Create one from **Schedules**: pick a suite, enter the expression, and click
+**Create Schedule**.
 The table shows whether it's enabled, and its last/next run times. Toggle
 **Enabled/Disabled** to pause a schedule without deleting it — a disabled
-schedule keeps its configuration but won't fire.
+schedule keeps its configuration but won't fire. **Delete** removes the
+schedule; runs it already made stay in **Test Runs**.
 
 Scheduled runs show up in **Test Runs** with `trigger = schedule`, exactly
 like manual runs, so trend charts and history include both without any
